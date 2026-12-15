@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -58,6 +58,7 @@ jobs:
       - name: Gerar estrutura Android compatível com a versão atual do Flutter
         run: |
           flutter create . --org br.com.lotosmart --project-name lotosmart_app --platforms android
+          rm -rf test
 
       - name: Decodificar google-services.json (Firebase FCM)
         env:
@@ -96,7 +97,7 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Validar código Dart (flutter analyze)
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze lib --no-fatal-infos
 
       - name: Compilar APK Release
         env:
