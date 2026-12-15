@@ -93,6 +93,13 @@ jobs:
       - name: Instalar dependências Flutter
         run: flutter pub get
 
+      - name: Patch de compatibilidade AGP 9 (proguard-android-optimize.txt)
+        run: |
+          find "$HOME/.pub-cache/hosted" -name "build.gradle" -o -name "build.gradle.kts" | while read -r f; do
+            sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
+          done
+          echo "[OK] Plugins compatibilizados com AGP 9."
+
       - name: Gerar ícones adaptativos do LotoSmart PRO
         run: dart run flutter_launcher_icons
 
