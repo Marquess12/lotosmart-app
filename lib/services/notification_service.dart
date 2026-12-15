@@ -25,11 +25,13 @@ class NotificationService {
   bool _firebaseAvailable = false;
   String? _currentToken;
   String? _pendingInitialRoute;
+  String? _lastError;
 
   void Function(String token)? onTokenUpdated;
   void Function(String route)? onRouteOpened;
 
   String? get currentToken => _currentToken;
+  String? get lastError => _lastError;
 
   /// Consome a rota pendente caso o app tenha sido aberto pelo toque em uma notificação (terminated state)
   String? consumePendingRoute() {
@@ -40,36 +42,23 @@ class NotificationService {
 
   Future<void> initialize() async {
     await _initLocalNotifications();
-    await _requestAndroidNotificationPermission();
 
     try {
       await Firebase.initializeApp();
       _firebaseAvailable = true;
     } catch (e) {
       _firebaseAvailable = false;
-      debugPrint('[LotoSmart Push] Firebase não inicializado (google-services.json ausente?): $e');
+      _lastError = 'Firebase.initializeApp falhou: $e';
+      debugPrint('[LotoSmart Push] $_lastError');
       return;
     }
 
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
     final messaging = FirebaseMessaging.instance;
-    await messaging.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
 
-    // Captura token FCM inicial
-    try {
-      _currentToken = await messaging.getToken();
-      if (_currentToken != null) {
-        debugPrint('[LotoSmart Push] Token FCM obtido com sucesso.');
-        onTokenUpdated?.call(_currentToken!);
-      }
-    } catch (e) {
-      debugPrint('[LotoSmart Push] Falha ao obter token FCM: $e');
-    }
+    // Captura token FCM inicial (com fallback de retentativa)
+    await refreshTokenIfNeeded();
 
     // Monitora renovações automáticas do token FCM
     messaging.onTokenRefresh.listen((newToken) {
@@ -100,15 +89,40 @@ class NotificationService {
     }
   }
 
-  Future<void> _requestAndroidNotificationPermission() async {
+  Future<void> requestPermissionsAfterLaunch() async {
     try {
       final status = await Permission.notification.status;
       if (!status.isGranted) {
         await Permission.notification.request();
       }
+      if (_firebaseAvailable) {
+        await FirebaseMessaging.instance.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+        await refreshTokenIfNeeded();
+      }
     } catch (e) {
       debugPrint('[LotoSmart Push] Aviso ao solicitar permissão de notificação: $e');
     }
+  }
+
+  Future<String?> refreshTokenIfNeeded() async {
+    if (!_firebaseAvailable) return null;
+    if (_currentToken != null && _currentToken!.isNotEmpty) return _currentToken;
+    try {
+      _currentToken = await FirebaseMessaging.instance.getToken();
+      if (_currentToken != null && _currentToken!.isNotEmpty) {
+        _lastError = null;
+        debugPrint('[LotoSmart Push] Token FCM obtido com sucesso.');
+        onTokenUpdated?.call(_currentToken!);
+      }
+    } catch (e) {
+      _lastError = 'getToken falhou: $e';
+      debugPrint('[LotoSmart Push] $_lastError');
+    }
+    return _currentToken;
   }
 
   Future<void> _initLocalNotifications() async {

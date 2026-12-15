@@ -120,11 +120,19 @@ def _patch_kts_build_gradle(path: Path, has_google_services: bool, has_keystore:
 
     # 2. Plugin Google Services
     if has_google_services and "com.google.gms.google-services" not in text:
-        text = text.replace(
-            'id("dev.flutter.flutter-gradle-plugin")',
-            'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")',
-            1,
-        )
+        if 'id("dev.flutter.flutter-gradle-plugin")' in text:
+            text = text.replace(
+                'id("dev.flutter.flutter-gradle-plugin")',
+                'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")',
+                1,
+            )
+        elif "plugins {" in text:
+            text = text.replace(
+                "plugins {",
+                'plugins {\n    id("com.google.gms.google-services")',
+                1,
+            )
+        assert "com.google.gms.google-services" in text, "Falha ao injetar plugin google-services no build.gradle.kts"
 
     # 3. ApplicationId e minSdk >= 23
     text = re.sub(r'applicationId\s*=\s*"[^"]*"', f'applicationId = "{APP_ID}"', text)

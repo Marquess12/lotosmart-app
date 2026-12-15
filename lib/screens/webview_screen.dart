@@ -52,6 +52,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
       _injectFcmTokenToWeb(token);
     };
 
+    // Solicita permissão de notificação no Android 13+ após a Activity estar montada
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 800), () {
+        NotificationService.instance.requestPermissionsAfterLaunch();
+      });
+    });
+
     NotificationService.instance.onRouteOpened = (route) {
       final url = AppConfig.buildRouteUrl(route);
       _webViewController?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
@@ -81,8 +88,20 @@ class _WebViewScreenState extends State<WebViewScreen> {
         window.LotoSmartNative = true;
         window.__LOTOSMART_FCM_TOKEN__ = $safeToken;
         window.__LOTOSMART_APP_VERSION__ = $safeVersion;
+        try { localStorage.setItem('lotosmart_fcm_token', $safeToken); } catch (_) {}
         if (typeof window.registerLotoSmartPushToken === 'function') {
           window.registerLotoSmartPushToken($safeToken, $safeVersion);
+        } else {
+          fetch('/api/notifications/register-device', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              fcm_token: $safeToken,
+              platform: 'android',
+              app_version: $safeVersion
+            })
+          }).catch(function() {});
         }
         window.dispatchEvent(new CustomEvent('lotosmart:fcm-token', {
           detail: { token: $safeToken, appVersion: $safeVersion }
@@ -211,7 +230,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
                 },
                 onLoadStop: (controller, url) async {
                   _pullToRefreshController?.endRefreshing();
-                  await _injectFcmTokenToWeb(NotificationService.instance.currentToken);
+                  final token = await NotificationService.instance.refreshTokenIfNeeded();
+                  await _injectFcmTokenToWeb(token ?? NotificationService.instance.currentToken);
                 },
                 onReceivedError: (controller, request, error) {
                   _pullToRefreshController?.endRefreshing();
