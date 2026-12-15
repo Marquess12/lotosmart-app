@@ -1,0 +1,135 @@
+name: Build APK LotoSmart PRO
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Versão do APK (ex: 1.0.0)'
+        required: true
+        default: '1.0.0'
+      publish_release:
+        description: 'Publicar automaticamente na aba Releases do GitHub?'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Compilar APK Android (Flutter Cloud Build)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Definir versão do Build
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ github.event.inputs.version_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.${{ github.run_number }}"
+          fi
+          echo "version_name=${VER}" >> $GITHUB_OUTPUT
+          echo "build_number=${{ github.run_number }}" >> $GITHUB_OUTPUT
+          echo "Build Version: ${VER}+${{ github.run_number }}"
+
+      - name: Gerar estrutura Android compatível com a versão atual do Flutter
+        run: |
+          flutter create . --org br.com.lotosmart --project-name lotosmart_app --platforms android
+
+      - name: Decodificar google-services.json (Firebase FCM)
+        if: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 != '' }}
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          echo "[OK] google-services.json configurado."
+
+      - name: Configurar Keystore de Assinatura Release
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+          echo "[OK] Assinatura Release configurada."
+
+      - name: Aplicar configurações Android (Permissões, FCM, Desugaring, Keystore)
+        run: python3 scripts/configure_android.py
+
+      - name: Instalar dependências Flutter
+        run: flutter pub get
+
+      - name: Gerar ícones adaptativos do LotoSmart PRO
+        run: dart run flutter_launcher_icons
+
+      - name: Validar código Dart (flutter analyze)
+        run: flutter analyze --no-fatal-infos
+
+      - name: Compilar APK Release
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+        run: |
+          BASE_URL="${APP_BASE_URL:-https://lotosmart.online}"
+          echo "Compilando APK apontando para: ${BASE_URL}"
+          flutter build apk --release \
+            --build-name="${{ steps.meta.outputs.version_name }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=BASE_URL="${BASE_URL}" \
+            --dart-define=APP_VERSION="${{ steps.meta.outputs.version_name }}"
+          cp build/app/outputs/flutter-apk/app-release.apk "LotoSmart-v${{ steps.meta.outputs.version_name }}.apk"
+
+      - name: Enviar APK como Artifact do GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: LotoSmart-APK-v${{ steps.meta.outputs.version_name }}
+          path: LotoSmart-v${{ steps.meta.outputs.version_name }}.apk
+          retention-days: 30
+
+      - name: Publicar APK em GitHub Releases
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version_name }}
+          name: LotoSmart PRO Android v${{ steps.meta.outputs.version_name }}
+          body: |
+            🚀 **LotoSmart PRO — Aplicativo Android Oficial (v${{ steps.meta.outputs.version_name }})**
+
+            - Interface mobile otimizada integrada a `https://lotosmart.online`
+            - Notificações Push nativas (conferência automática de apostas + ofertas exclusivas)
+            - Deep Link direto para Minhas Apostas e Planos
+            - Compartilhamento nativo de jogos e navegação fluida
+
+            **Como instalar:** baixe o arquivo `.apk` abaixo diretamente no seu celular Android e toque para instalar.
+          files: LotoSmart-v${{ steps.meta.outputs.version_name }}.apk
+          make_latest: true
