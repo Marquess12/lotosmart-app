@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
 import '../services/notification_service.dart';
+import 'lottery_splash_screen.dart';
 import 'offline_screen.dart';
 
 class WebViewScreen extends StatefulWidget {
@@ -25,6 +26,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   double _loadProgress = 0;
   bool _hasError = false;
+  bool _showSplash = true;
+  bool _initialPageLoaded = false;
   DateTime? _lastBackPressed;
 
   late final String _initialUrl;
@@ -230,18 +233,24 @@ class _WebViewScreenState extends State<WebViewScreen> {
                 },
                 onLoadStop: (controller, url) async {
                   _pullToRefreshController?.endRefreshing();
+                  if (!_initialPageLoaded && mounted) {
+                    setState(() => _initialPageLoaded = true);
+                  }
                   final token = await NotificationService.instance.refreshTokenIfNeeded();
                   await _injectFcmTokenToWeb(token ?? NotificationService.instance.currentToken);
                 },
                 onReceivedError: (controller, request, error) {
                   _pullToRefreshController?.endRefreshing();
                   if (request.isForMainFrame == true) {
-                    setState(() => _hasError = true);
+                    setState(() {
+                      _hasError = true;
+                      _initialPageLoaded = true;
+                    });
                   }
                 },
               ),
 
-              if (_loadProgress > 0 && _loadProgress < 1.0 && !_hasError)
+              if (_loadProgress > 0 && _loadProgress < 1.0 && !_hasError && !_showSplash)
                 Positioned(
                   top: 0,
                   left: 0,
@@ -259,6 +268,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
                   onRetry: () {
                     setState(() => _hasError = false);
                     _webViewController?.reload();
+                  },
+                ),
+
+              if (_showSplash)
+                LotterySplashOverlay(
+                  isReadyToDismiss: _initialPageLoaded,
+                  onDismissed: () {
+                    if (mounted) {
+                      setState(() => _showSplash = false);
+                    }
                   },
                 ),
             ],
